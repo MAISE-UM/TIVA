@@ -579,23 +579,26 @@ namespace TIVA_API.Controllers
 
         [HttpPost("/Auth/RefreshTokenUser")]
         [AllowAnonymous]
-        public ActionResult<ReturnInfo> RefreshTokenUser()
+        public ActionResult<ReturnInfo> RefreshTokenUser([FromHeader(Name = "Authorization")] string authorization)
         {
             var ri = new ReturnInfo();
-            
+
+            // ASP.NET Core has no [FromCookie] binder, so the refresh-token cookie is read from the request directly
+            var cookieRefreshToken = Request.Cookies["X-Refresh-Token"];
+
             // Get Users Refresh Token from DB
             var username = User.Identity is {IsAuthenticated: false} ? "anonymous" : User.Claims.First().Value;
-            if(username == "anonymous" || (string.IsNullOrEmpty(HttpContext.Request.Headers["Authorization"]) && string.IsNullOrEmpty(HttpContext.Request.Cookies["X-Refresh-Token"])))
+            if(username == "anonymous" || (string.IsNullOrEmpty(authorization) && string.IsNullOrEmpty(cookieRefreshToken)))
             {
                 return new StatusCodeResult(401);
             }
             var auth = new Models.Authentication("", null, "", username, "");
-            
+
             // Fetch the Auth Token from the Header and remove the Bearer Prefix
-            var refreshToken = HttpContext.Request.Headers["Authorization"].ToString().Replace("Bearer ", "");
+            var refreshToken = authorization?.Replace("Bearer ", "");
             if (string.IsNullOrEmpty(refreshToken))
             {
-                refreshToken = HttpContext.Request.Cookies["X-Refresh-Token"];
+                refreshToken = cookieRefreshToken;
             }
             
             // Refresh Token Validation is the same as validating the Access Token
@@ -682,21 +685,21 @@ namespace TIVA_API.Controllers
         
         [HttpPost("/Auth/RefreshTokenClient")]
         [AllowAnonymous]
-        public ActionResult<ReturnInfo> RefreshTokenClient([FromBody] RefreshToken rt)
+        public ActionResult<ReturnInfo> RefreshTokenClient([FromBody] RefreshToken rt, [FromHeader(Name = "Authorization")] string authorization)
         {
             var ri = new ReturnInfo();
 
             // Get Users Refresh Token from DB
             var client = User.Identity is {IsAuthenticated: false} ? "anonymous" : User.Claims.First().Value;
-            if(client == "anonymous" || string.IsNullOrEmpty(HttpContext.Request.Headers["Authorization"]))
+            if(client == "anonymous" || string.IsNullOrEmpty(authorization))
             {
                 return new StatusCodeResult(401);
             }
             var auth = new Models.Authentication(client, null,"", "", "");
 
             // Fetch the Auth Token from the Header and remove the Bearer Prefix
-            var refreshToken = HttpContext.Request.Headers["Authorization"].ToString().Replace("Bearer ", "");
-            
+            var refreshToken = authorization.Replace("Bearer ", "");
+
             var isValid = _tokenService.ValidateToken(
                 _config["JwtAuthentication:JWT_PRIVATE_KEY"],
                 _config["JwtAuthentication:ValidIssuer"],

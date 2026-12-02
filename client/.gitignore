@@ -12,6 +12,9 @@
 
 # testing
 /coverage
+/unit_tests/octave_output/
+/unit_tests/processTCI_input/
+/unit_tests/processTCI.test.ts
 
 # next.js
 /.next/
@@ -49,5 +52,6 @@ next-env.d.ts
 web.config
 
 # SonarQube / SonarScanner output
+.sonar/
 .sonarqube/
 .scannerwork/

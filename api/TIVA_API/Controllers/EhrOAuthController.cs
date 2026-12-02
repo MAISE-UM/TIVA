@@ -46,7 +46,7 @@ namespace TIVA_API.Controllers
         [AllowAnonymous]
         public async Task<IActionResult> Launch()
         {
-            var username = User.Identity is {IsAuthenticated: false} ? "anonymous" : User.Claims.First().Value;
+            var username = User.Identity is { IsAuthenticated: false } ? "anonymous" : User.Claims.First().Value;
 
             try
             {
@@ -178,7 +178,7 @@ namespace TIVA_API.Controllers
                     return Redirect($"{BaseUrl}{Ehr.ClientRoutes.Failure}");
                 }
 
-                var foundUser = smart.ResolveUser((IEnumerable<Claim>) authenticateResult.oReturnObject, Ehr.User,
+                var foundUser = smart.ResolveUser((IEnumerable<Claim>)authenticateResult.oReturnObject, Ehr.User,
                     userRepository, reporterFirstName, reporterLastName, out var userId, out var created);
 
                 if (created)
@@ -246,7 +246,7 @@ namespace TIVA_API.Controllers
         // Standalone callback. Exchanges the code for tokens and signs the user in to TIVA
         [HttpGet]
         [AllowAnonymous]
-        public async Task<IActionResult> StandaloneCallback()
+        public async Task<IActionResult> StandaloneCallback([FromQuery(Name = "code")] string code)
         {
             try
             {
@@ -256,8 +256,7 @@ namespace TIVA_API.Controllers
                     return StatusCode(StatusCodes.Status500InternalServerError, "Failed to pull metadata");
                 }
 
-                var tokenResponse = smart.ExchangeCode(endpoints.TokenUrl, HttpContext.Request.Query["code"],
-                    StandaloneRedirectUrl);
+                var tokenResponse = smart.ExchangeCode(endpoints.TokenUrl, code, StandaloneRedirectUrl);
                 if (tokenResponse == null)
                 {
                     return StatusCode(StatusCodes.Status500InternalServerError, "Internal Auth Error:");
@@ -271,7 +270,7 @@ namespace TIVA_API.Controllers
                 }
 
                 if (config["Environment"] == "Development") userRepository.DevMode = true;
-                var validUser = smart.ResolveUser((IEnumerable<Claim>) authenticateResult.oReturnObject,
+                var validUser = smart.ResolveUser((IEnumerable<Claim>)authenticateResult.oReturnObject,
                     Ehr.StandaloneUser, userRepository, null, null, out var userId, out _);
                 if (validUser == null)
                 {

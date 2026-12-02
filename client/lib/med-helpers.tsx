@@ -3,6 +3,7 @@
 import {getFHIRMedicationStatements, getFHIRVitalSigns,
     getMedicationAdministrations, getEhrSurgicalCase, getEhrClientConfig } from "@/api/ehr-api";
 import { initTCI } from "@/model/initTCI";
+import { isBolusUnit } from "@/model/cnvBolusRate";
 import {
     VitalEntry,
     Medication,
@@ -277,7 +278,10 @@ export async function searchFHIR(medsListVal: Medication[] | null): Promise<MedD
     medDataObj.medDataValue.forEach((med) => {
         const foundMed = mergedMedData.find((m) => m.tivaMed.Med_ID === med.tivaMed.Med_ID)
         if (foundMed) {
-            foundMed.MedicationAdministrations = foundMed.MedicationAdministrations.concat(med.MedicationAdministrations)
+            // Re-sort after merging orders so createDoseTableEntries sees events in time order across orders
+            foundMed.MedicationAdministrations = foundMed.MedicationAdministrations
+                .concat(med.MedicationAdministrations)
+                .sort((a, b) => new Date(a['AdministrationInstant']).getTime() - new Date(b['AdministrationInstant']).getTime())
         } else {
             mergedMedData.push(med)
         }
@@ -311,7 +315,18 @@ export function createDoseTableEntries(med: MedAdministrations, medsList: Medica
     med['MedicationAdministrations'].forEach((admin) => {
         let event: string = ''
         const startEvent = admin['Action'] === 'New Bag' || admin['Action'] === 'Infusion Continued' || admin['Action'] === 'Restarted';
-        if (!infusionRunning && startEvent) {
+        // Some EHRs document a bolus given as the first event for a med as "New Bag" with a bolus
+        // dose unit (e.g. mcg) instead of "Bolus". A "New Bag" that starts an infusion has a rate
+        // unit, so treat a first-event "New Bag" with a bolus unit as a bolus. Only units
+        // cnvBolusRate can convert (isBolusUnit) are reclassified; anything else (e.g. mL bag
+        // volumes, other rate spellings) still starts an infusion.
+        const doseUnit: string = admin['Dose']?.['Unit'] ?? '';
+        const isFirstEvent = rows.length === 0 && !infusionRunning;
+        const isBolusSentAsNewBag = isFirstEvent && admin['Action'] === 'New Bag' && admin['Dose'] != null
+            && isBolusUnit(doseUnit);
+        if (isBolusSentAsNewBag) {
+            event = 'Bolus';
+        } else if (!infusionRunning && startEvent) {
             event = 'Start Infusion';
             infusionRunning = true;
         } else if ((infusionRunning && startEvent) || (admin['Action'].search('Change') >= 0)) {

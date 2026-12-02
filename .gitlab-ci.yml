@@ -1,0 +1,71 @@
+stages:
+  - sonarqube
+
+# SonarQube Community Build does not support branch or merge request analysis,
+# so scans only run on the "main" branch (and on manual/scheduled pipelines).
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_COMMIT_BRANCH == "main"
+
+# Required CI/CD variables (Settings > CI/CD > Variables):
+#   SONAR_HOST_URL     - base URL of the SonarQube server
+#   SONAR_TOKEN        - project analysis token (masked)
+#   SONAR_PROJECT_KEY  - key of the SonarQube project
+#
+# Runner prerequisites (Windows, shell executor, PowerShell):
+#   Java 17+ on PATH, .NET SDK 10, Node.js 20+ and git.
+default:
+  tags:
+    - dev-deploy   # change to match your runner's tag
+  interruptible: true
+
+variables:
+  GIT_DEPTH: "0"   # full history improves SCM blame / new-code detection
+
+# One combined analysis for the whole repo (API in C#, client in TS/JS).
+# SonarQube Community Build keeps a single analysis per project, so the API and
+# client must be scanned together. The .NET scanner wraps the build and also
+# analyzes the client sources and coverage passed in via /d: properties.
+sonarqube:
+  stage: sonarqube
+  timeout: 45 minutes
+  cache:
+    key: sonar-scanner
+    paths:
+      - .sonar/scanner/
+      - .sonar/cache/
+      - .npm/
+  variables:
+    SONAR_USER_HOME: "$CI_PROJECT_DIR\\.sonar\\cache"
+  script:
+    # 1. Client: install deps and run tests to produce coverage/lcov.info
+    - Push-Location client
+    - npm ci --cache "$env:CI_PROJECT_DIR\.npm"
+    - npm run test:coverage
+    - Pop-Location
+
+    # 2. Install the .NET scanner into the project dir (no reliance on PATH)
+    - if (-not (Test-Path .sonar\scanner\dotnet-sonarscanner.exe)) { dotnet tool install dotnet-sonarscanner --tool-path .sonar\scanner }
+
+    # 3. Start analysis (C# via the build, JS/TS via the sonar.* properties below)
+    - >
+      .\.sonar\scanner\dotnet-sonarscanner.exe begin
+      /k:"$env:SONAR_PROJECT_KEY"
+      /d:sonar.host.url="$env:SONAR_HOST_URL"
+      /d:sonar.token="$env:SONAR_TOKEN"
+      /d:sonar.qualitygate.wait=true
+      /d:sonar.sourceEncoding=UTF-8
+      /d:sonar.sources="client/app,client/components,client/lib,client/model,client/api,client/proxy.ts,client/server.js"
+      /d:sonar.tests="client/unit_tests"
+      /d:sonar.exclusions="**/bin/**,**/obj/**,**/publish/**,**/node_modules/**,**/.next/**,**/coverage/**,client/public/**"
+      /d:sonar.coverage.exclusions="client/unit_tests/**,client/components/ui/**"
+      /d:sonar.javascript.lcov.reportPaths="client/coverage/lcov.info"
+      /d:sonar.typescript.tsconfigPaths="client/tsconfig.json"
+
+    # 4. Build the API between begin and end
+    - dotnet build api\TIVA_API.sln --configuration Release --no-incremental
+
+    # 5. Finish: upload results and wait for the quality gate
+    - .\.sonar\scanner\dotnet-sonarscanner.exe end /d:sonar.token="$env:SONAR_TOKEN"

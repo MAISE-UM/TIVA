@@ -214,7 +214,8 @@ const DoseSection: React.FC<DoseSectionProps> = ({
                 if(a.time == null || b.time == null) {
                     return 0;
                 }
-                return a.time > b.time ? 1 : -1;
+                // Return 0 for equal times so the (stable) sort keeps their existing order
+                return new Date(a.time).getTime() - new Date(b.time).getTime();
             });
         });
 
