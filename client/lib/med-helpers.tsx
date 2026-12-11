@@ -292,6 +292,39 @@ export async function searchFHIR(medsListVal: Medication[] | null): Promise<MedD
     return medDataObj;
 }
 
+// Maps an EHR administration Action to a dose table event, or '' if it should be skipped.
+function getDoseEvent(admin: MedAdministrations['MedicationAdministrations'][number], isFirstEvent: boolean,
+                      infusionRunning: boolean): string {
+    const action = admin['Action'];
+    const hasDose = admin['Dose'] != null;
+    const startEvent = action === 'New Bag' || action === 'Infusion Continued' || action === 'Restarted';
+    const isChangeEvent = action?.includes('Change') ?? false;
+    // Some EHRs document a bolus given as the first event for a med as "New Bag" with a bolus
+    // dose unit (e.g. mcg) instead of "Bolus". A "New Bag" that starts an infusion has a rate
+    // unit, so treat a first-event "New Bag" with a bolus unit as a bolus. Only units
+    // cnvBolusRate can convert (isBolusUnit) are reclassified; anything else (e.g. mL bag
+    // volumes, other rate spellings) still starts an infusion.
+    const doseUnit: string = admin['Dose']?.['Unit'] ?? '';
+    if (isFirstEvent && action === 'New Bag' && hasDose && isBolusUnit(doseUnit)) {
+        return 'Bolus';
+    }
+    if ((startEvent || isChangeEvent) && hasDose) {
+        // A change with nothing running means the infusion was already going before our window
+        // (e.g. its start was before anesthesia start), so treat it as the start. Requires a dose
+        // so infusionRunning is never set without a row being pushed.
+        return infusionRunning ? 'Dose Change' : 'Start Infusion';
+    }
+    if ((action === 'Stopped' || action === 'Paused') && infusionRunning) {
+        // Only stop a running infusion. A redundant stop (e.g. Paused then Stopped) would fail the
+        // dose table check that every Stop Infusion follows a Start Infusion, so it is skipped.
+        return 'Stop Infusion';
+    }
+    if (action === 'Bolus' || action === 'Given') {
+        return 'Bolus';
+    }
+    return '';
+}
+
 export function createDoseTableEntries(med: MedAdministrations, medsList: Medication[], drugModels: PKDrugModel[],
                                        anesthesiaEnd: Date|null): DoseTable|null {
     const { tivaMed: foundMed } = med;
@@ -313,29 +346,12 @@ export function createDoseTableEntries(med: MedAdministrations, medsList: Medica
 
     let infusionRunning = false;
     med['MedicationAdministrations'].forEach((admin) => {
-        let event: string = ''
-        const startEvent = admin['Action'] === 'New Bag' || admin['Action'] === 'Infusion Continued' || admin['Action'] === 'Restarted';
-        // Some EHRs document a bolus given as the first event for a med as "New Bag" with a bolus
-        // dose unit (e.g. mcg) instead of "Bolus". A "New Bag" that starts an infusion has a rate
-        // unit, so treat a first-event "New Bag" with a bolus unit as a bolus. Only units
-        // cnvBolusRate can convert (isBolusUnit) are reclassified; anything else (e.g. mL bag
-        // volumes, other rate spellings) still starts an infusion.
-        const doseUnit: string = admin['Dose']?.['Unit'] ?? '';
         const isFirstEvent = rows.length === 0 && !infusionRunning;
-        const isBolusSentAsNewBag = isFirstEvent && admin['Action'] === 'New Bag' && admin['Dose'] != null
-            && isBolusUnit(doseUnit);
-        if (isBolusSentAsNewBag) {
-            event = 'Bolus';
-        } else if (!infusionRunning && startEvent) {
-            event = 'Start Infusion';
+        const event = getDoseEvent(admin, isFirstEvent, infusionRunning);
+        if (event === 'Start Infusion' || event === 'Dose Change') {
             infusionRunning = true;
-        } else if ((infusionRunning && startEvent) || (admin['Action'].search('Change') >= 0)) {
-            event = 'Dose Change';
-        } else if (admin['Action'] === 'Stopped') {
-            event = 'Stop Infusion';
+        } else if (event === 'Stop Infusion') {
             infusionRunning = false;
-        } else if (admin['Action'] === 'Bolus' || admin['Action'] === 'Given') {
-            event = 'Bolus';
         }
 
         if (event === '') {
@@ -353,14 +369,14 @@ export function createDoseTableEntries(med: MedAdministrations, medsList: Medica
             timeSinceFirstEvent = Math.floor((adminInstant.getTime() - rows[0].time.getTime()) / 60000);
         }
 
-        if(admin['Dose'] != null) {
+        if(admin['Dose'] != null || event === 'Stop Infusion') {
             rows.push({
                 event,
                 time,
                 timeSinceFirstEvent,
                 timeToRun: event === 'Bolus' ? 10.0 / 60.0 : 0,
-                dose: parseFloat(admin['Dose']['Value'] as string),
-                unit: admin['Dose']['Unit']
+                dose: event === 'Stop Infusion' ? 0 : parseFloat(admin['Dose']['Value'] as string),
+                unit: admin['Dose']?.['Unit'] ?? rows.at(-1)?.unit
             });
         }
     });
